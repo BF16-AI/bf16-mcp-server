@@ -1,0 +1,11 @@
+# Artifact Hub repository metadata for the container image
+# ghcr.io/bf16-ai/bf16-mcp-server (Artifact Hub kind: Container images).
+#
+# The publish-ghcr workflow pushes this file to the `artifacthub.io` tag of the
+# image repository. The `repositoryID` (shown on the repository card in the
+# Artifact Hub control panel) is appended from the ARTIFACTHUB_REPOSITORY_ID
+# repository variable to enable the Verified publisher badge.
+# Spec: https://github.com/artifacthub/hub/blob/master/docs/metadata/artifacthub-repo.yml
+owners:
+  - name: BF16 Team
+    email: hello@bf16.ai

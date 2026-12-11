@@ -25,16 +25,44 @@ jobs:
           images: ghcr.io/bf16-ai/bf16-mcp-server
           tags: |
             type=raw,value=latest,enable={{is_default_branch}}
-            type=raw,value=0.1.1
             type=semver,pattern={{version}}
+          # Artifact Hub (container image kind) requires created, description
+          # and readme-url; metadata-action supplies created/revision/version.
+          labels: |
+            org.opencontainers.image.title=bf16-mcp-server
+            org.opencontainers.image.description=Official MCP server for bf16.ai (1M-context uncensored LLM API with strict ZDR)
+            org.opencontainers.image.url=https://bf16.ai
+            org.opencontainers.image.documentation=https://github.com/BF16-AI/bf16-mcp-server#readme
+            org.opencontainers.image.source=https://github.com/BF16-AI/bf16-mcp-server
+            org.opencontainers.image.vendor=bf16.ai
+            org.opencontainers.image.licenses=MIT
+            io.artifacthub.package.readme-url=https://raw.githubusercontent.com/BF16-AI/bf16-mcp-server/${{ github.sha }}/README.md
+            io.artifacthub.package.logo-url=https://raw.githubusercontent.com/BF16-AI/bf16-mcp-server/main/logo-400x400.png
+            io.artifacthub.package.category=ai-machine-learning
+            io.artifacthub.package.keywords=mcp,model context protocol,llm,ai,bf16.ai,openai-compatible
+            io.artifacthub.package.license=MIT
+            io.artifacthub.package.maintainers=[{"name":"BF16 Team","email":"hello@bf16.ai"}]
       - uses: docker/build-push-action@v6
         with:
           context: .
           push: true
           tags: ${{ steps.meta.outputs.tags }}
-          labels: |
-            org.opencontainers.image.title=bf16-mcp-server
-            org.opencontainers.image.description=Official MCP server for bf16.ai (1M-context uncensored LLM API with strict ZDR)
-            org.opencontainers.image.url=https://bf16.ai
-            org.opencontainers.image.source=https://github.com/BF16-AI/bf16-mcp-server
-            org.opencontainers.image.licenses=MIT
+          labels: ${{ steps.meta.outputs.labels }}
+      # Artifact Hub reads repository metadata (verified publisher, ownership
+      # claim) from the special `artifacthub.io` tag of the image repository.
+      - uses: oras-project/setup-oras@v1
+        if: github.ref == 'refs/heads/main'
+      - name: Push Artifact Hub repository metadata
+        if: github.ref == 'refs/heads/main'
+        env:
+          ARTIFACTHUB_REPOSITORY_ID: ${{ vars.ARTIFACTHUB_REPOSITORY_ID }}
+        run: |
+          cp artifacthub-repo.yml "$RUNNER_TEMP/artifacthub-repo.yml"
+          if [ -n "$ARTIFACTHUB_REPOSITORY_ID" ]; then
+            printf '\nrepositoryID: %s\n' "$ARTIFACTHUB_REPOSITORY_ID" >> "$RUNNER_TEMP/artifacthub-repo.yml"
+          fi
+          cd "$RUNNER_TEMP"
+          echo "${{ secrets.GITHUB_TOKEN }}" | oras login ghcr.io -u "${{ github.actor }}" --password-stdin
+          oras push ghcr.io/bf16-ai/bf16-mcp-server:artifacthub.io \
+            --config /dev/null:application/vnd.cncf.artifacthub.config.v1+yaml \
+            artifacthub-repo.yml:application/vnd.cncf.artifacthub.repository-metadata.layer.v1.yaml
