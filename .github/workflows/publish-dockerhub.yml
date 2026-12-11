@@ -7,16 +7,25 @@ on:
 
 jobs:
   dockerhub:
-    if: secrets.DOCKERHUB_USERNAME != '' && secrets.DOCKERHUB_TOKEN != ''
     runs-on: ubuntu-latest
+    # `secrets` cannot be used in a job-level `if`, so gate each step instead.
+    env:
+      HAS_DOCKERHUB: ${{ secrets.DOCKERHUB_USERNAME != '' && secrets.DOCKERHUB_TOKEN != '' }}
     steps:
+      - name: Skip when Docker Hub secrets are not configured
+        if: env.HAS_DOCKERHUB != 'true'
+        run: echo "DOCKERHUB_USERNAME / DOCKERHUB_TOKEN are not configured; skipping Docker Hub publish."
       - uses: actions/checkout@v4
+        if: env.HAS_DOCKERHUB == 'true'
       - uses: docker/setup-buildx-action@v3
+        if: env.HAS_DOCKERHUB == 'true'
       - uses: docker/login-action@v3
+        if: env.HAS_DOCKERHUB == 'true'
         with:
           username: ${{ secrets.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
       - uses: docker/build-push-action@v6
+        if: env.HAS_DOCKERHUB == 'true'
         with:
           context: .
           push: true
