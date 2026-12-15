@@ -5,11 +5,15 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { z } from 'zod';
 
-const BASE_URL = (process.env.BF16_BASE_URL || 'https://api.bf16.ai/v1').replace(/\/$/, '');
-const SERVER_VERSION = '0.1.3';
+const BASE_URL = (
+  process.env.BF16_BASE_URL || 'https://api.bf16.ai/v1'
+).replace(/\/$/, '');
+const MANIFEST_URL = `${BASE_URL}/cli-manifest.json`;
+const SERVER_VERSION = '0.2.0';
 const DEFAULT_MODEL = 'deepseek/deepseek-v4.1-flash-uncensored';
+const MANIFEST_TTL_MS = 5 * 60 * 1000;
 
-interface RawModel {
+export interface RawModel {
   id: string;
   name?: string;
   description?: string;
@@ -25,6 +29,57 @@ interface RawModel {
   };
 }
 
+export interface CliManifestModel {
+  id: string;
+  name?: string;
+  family?: string;
+  is_router?: boolean;
+  sort_order?: number;
+  context_window?: number;
+  max_output_tokens?: number;
+  pricing_per_million?: {
+    input?: number;
+    cached_input?: number;
+    output?: number;
+  } | null;
+  capabilities?: {
+    vision?: boolean;
+    tool_calling?: boolean;
+    reasoning?: boolean;
+    structured_outputs?: boolean;
+    reasoning_efforts?: string[];
+  };
+  aliases?: string[];
+}
+
+export interface CliManifest {
+  schema_version: number;
+  generated_at?: string;
+  endpoints?: {
+    openai_base_url?: string;
+    anthropic_base_url?: string;
+    mcp_url?: string;
+    models_url?: string;
+    docs_clients_url?: string;
+  };
+  defaults?: {
+    flagship?: string;
+    fast?: string;
+    coding?: string;
+    reasoning?: string;
+    budget?: string;
+    router?: string;
+  };
+  aliases?: Record<string, string>;
+  families?: string[];
+  models: CliManifestModel[];
+  clients?: {
+    total_count?: number;
+    slugs?: string[];
+    snippets?: Record<string, Record<string, unknown>>;
+  };
+}
+
 export const FALLBACK_MODELS: readonly RawModel[] = [
   {
     id: 'deepseek/deepseek-v4.1-flash-uncensored',
@@ -34,7 +89,11 @@ export const FALLBACK_MODELS: readonly RawModel[] = [
     supports_vision: true,
     supports_tools: true,
     supports_reasoning: true,
-    pricing: { prompt: '0.00000024', input_cache_read: '0.000000045', completion: '0.0000009' },
+    pricing: {
+      prompt: '0.00000024',
+      input_cache_read: '0.000000045',
+      completion: '0.0000009',
+    },
   },
   {
     id: 'deepseek/deepseek-v4.1-flash-uncensored-fast',
@@ -44,7 +103,11 @@ export const FALLBACK_MODELS: readonly RawModel[] = [
     supports_vision: true,
     supports_tools: true,
     supports_reasoning: true,
-    pricing: { prompt: '0.00000028', input_cache_read: '0.000000055', completion: '0.00000112' },
+    pricing: {
+      prompt: '0.00000028',
+      input_cache_read: '0.000000055',
+      completion: '0.00000112',
+    },
   },
   {
     id: 'bf16/deepseek-v4.1-flash-1017-exl3-2.5bpw',
@@ -54,7 +117,11 @@ export const FALLBACK_MODELS: readonly RawModel[] = [
     supports_vision: true,
     supports_tools: true,
     supports_reasoning: true,
-    pricing: { prompt: '0.0000002548', input_cache_read: '0.0000000441', completion: '0.00000098' },
+    pricing: {
+      prompt: '0.0000002548',
+      input_cache_read: '0.0000000441',
+      completion: '0.00000098',
+    },
   },
   {
     id: 'qwen/qwen4-35b-a3b-uncensored',
@@ -64,7 +131,11 @@ export const FALLBACK_MODELS: readonly RawModel[] = [
     supports_vision: true,
     supports_tools: true,
     supports_reasoning: true,
-    pricing: { prompt: '0.000000058', input_cache_read: '0.00000002', completion: '0.00000034' },
+    pricing: {
+      prompt: '0.000000058',
+      input_cache_read: '0.00000002',
+      completion: '0.00000034',
+    },
   },
   {
     id: 'zai-org/glm-5.3-flash-uncensored',
@@ -74,7 +145,11 @@ export const FALLBACK_MODELS: readonly RawModel[] = [
     supports_vision: true,
     supports_tools: true,
     supports_reasoning: true,
-    pricing: { prompt: '0.0000003', input_cache_read: '0.000000065', completion: '0.00000112' },
+    pricing: {
+      prompt: '0.0000003',
+      input_cache_read: '0.000000065',
+      completion: '0.00000112',
+    },
   },
   {
     id: 'zai-org/glm-5.3-uncensored',
@@ -84,7 +159,11 @@ export const FALLBACK_MODELS: readonly RawModel[] = [
     supports_vision: false,
     supports_tools: true,
     supports_reasoning: true,
-    pricing: { prompt: '0.00000135', input_cache_read: '0.00000025', completion: '0.0000042' },
+    pricing: {
+      prompt: '0.00000135',
+      input_cache_read: '0.00000025',
+      completion: '0.0000042',
+    },
   },
   {
     id: 'moonshotai/kimi-k3.1-pro-uncensored',
@@ -94,19 +173,142 @@ export const FALLBACK_MODELS: readonly RawModel[] = [
     supports_vision: true,
     supports_tools: true,
     supports_reasoning: true,
-    pricing: { prompt: '0.00000195', input_cache_read: '0.00000028', completion: '0.0000069' },
+    pricing: {
+      prompt: '0.00000195',
+      input_cache_read: '0.00000028',
+      completion: '0.0000069',
+    },
   },
 ];
 
-export async function fetchLiveModels(): Promise<RawModel[]> {
-  const res = await fetch(`${BASE_URL}/models`, {
-    headers: { Accept: 'application/json' },
-  });
-  if (!res.ok) {
-    throw new Error(`GET ${BASE_URL}/models failed with HTTP ${res.status}`);
+let cachedManifest: CliManifest | null = null;
+let cachedManifestAt = 0;
+
+export function clearCliManifestCache(): void {
+  cachedManifest = null;
+  cachedManifestAt = 0;
+}
+
+function perMillionToPerTokenString(usdPerMillion?: number): string | undefined {
+  if (typeof usdPerMillion !== 'number' || !Number.isFinite(usdPerMillion)) {
+    return undefined;
   }
-  const body = (await res.json()) as { data?: RawModel[] };
-  return body.data ?? [];
+  return (usdPerMillion / 1_000_000).toFixed(12).replace(/0+$/, '').replace(/\.$/, '');
+}
+
+export function manifestToRawModels(manifest: CliManifest): RawModel[] {
+  return manifest.models.map((m) => ({
+    id: m.id,
+    name: m.name ?? m.id,
+    context_length: m.context_window ?? 1048576,
+    max_output_tokens: m.max_output_tokens ?? 131072,
+    supports_vision: Boolean(m.capabilities?.vision),
+    supports_tools: Boolean(m.capabilities?.tool_calling ?? true),
+    supports_reasoning: Boolean(m.capabilities?.reasoning ?? true),
+    pricing: m.pricing_per_million
+      ? {
+          prompt: perMillionToPerTokenString(m.pricing_per_million.input),
+          input_cache_read: perMillionToPerTokenString(
+            m.pricing_per_million.cached_input
+          ),
+          completion: perMillionToPerTokenString(m.pricing_per_million.output),
+        }
+      : undefined,
+  }));
+}
+
+export async function fetchCliManifest(options?: {
+  timeoutMs?: number;
+  forceRefresh?: boolean;
+  url?: string;
+  fetchImpl?: typeof fetch;
+}): Promise<CliManifest | null> {
+  const now = Date.now();
+  const forceRefresh = options?.forceRefresh ?? false;
+  if (!forceRefresh && cachedManifest && now - cachedManifestAt < MANIFEST_TTL_MS) {
+    return cachedManifest;
+  }
+
+  const controller = new AbortController();
+  const timeoutMs = Math.min(options?.timeoutMs ?? 3000, 3000);
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  const fetchFn = options?.fetchImpl ?? fetch;
+
+  try {
+    const res = await fetchFn(options?.url ?? MANIFEST_URL, {
+      headers: { Accept: 'application/json' },
+      signal: controller.signal,
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as CliManifest;
+    if (
+      !json ||
+      typeof json !== 'object' ||
+      typeof json.schema_version !== 'number' ||
+      !Array.isArray(json.models) ||
+      json.models.length === 0
+    ) {
+      return null;
+    }
+    cachedManifest = json;
+    cachedManifestAt = Date.now();
+    return json;
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+export function resolveDefaultModel(manifest?: CliManifest | null): string {
+  return manifest?.defaults?.flagship || DEFAULT_MODEL;
+}
+
+export function resolveModelAlias(
+  model: string | undefined,
+  manifest?: CliManifest | null
+): string {
+  if (!model || !model.trim()) return resolveDefaultModel(manifest);
+  const trimmed = model.trim();
+  const aliases = manifest?.aliases;
+  if (aliases) {
+    const mapped = aliases[trimmed.toLowerCase()] ?? aliases[trimmed];
+    if (mapped) return mapped;
+  }
+  return trimmed;
+}
+
+export async function fetchLiveModels(options?: {
+  fetchImpl?: typeof fetch;
+}): Promise<RawModel[]> {
+  const manifest = await fetchCliManifest({
+    timeoutMs: 3000,
+    fetchImpl: options?.fetchImpl,
+  });
+  if (manifest) {
+    return manifestToRawModels(manifest);
+  }
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 3000);
+  const fetchFn = options?.fetchImpl ?? fetch;
+  try {
+    const res = await fetchFn(`${BASE_URL}/models`, {
+      headers: { Accept: 'application/json' },
+      signal: controller.signal,
+    });
+    if (!res.ok) {
+      return [...FALLBACK_MODELS];
+    }
+    const body = (await res.json()) as { data?: RawModel[] };
+    return Array.isArray(body.data) && body.data.length > 0
+      ? body.data
+      : [...FALLBACK_MODELS];
+  } catch {
+    return [...FALLBACK_MODELS];
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 export function formatPerMillion(perToken?: string): number | null {
@@ -115,15 +317,84 @@ export function formatPerMillion(perToken?: string): number | null {
   return Number.isFinite(n) ? Number((n * 1_000_000).toFixed(4)) : null;
 }
 
+function formatManifestSnippet(
+  slug: string,
+  snippet: Record<string, unknown>,
+  docsUrl: string
+): string {
+  if (slug === 'opencode' && snippet.config_json) {
+    return JSON.stringify(snippet.config_json, null, 2);
+  }
+  if (slug === 'zed' && snippet.settings_json) {
+    return JSON.stringify(snippet.settings_json, null, 2);
+  }
+  if (slug === 'pi' && snippet.config_json) {
+    return JSON.stringify(snippet.config_json, null, 2);
+  }
+  if (slug === 'codex' && typeof snippet.config_toml === 'string') {
+    return snippet.config_toml;
+  }
+  if (slug === 'workbuddy') {
+    const modelsJson = snippet.models_json
+      ? JSON.stringify(snippet.models_json, null, 2)
+      : '';
+    return [
+      `# WorkBuddy (${String(snippet.config_path_macos || '~/.workbuddy/models.json')})`,
+      `# Protocol: ${String(snippet.protocol || 'openai-completions')} · Base URL: ${String(snippet.base_url || 'https://api.bf16.ai/v1')} · useCustomProtocol: false`,
+      `# Guide: ${docsUrl}/${slug}`,
+      modelsJson,
+    ]
+      .filter(Boolean)
+      .join('\n');
+  }
+  if (slug === 'claude-code' && typeof snippet.command === 'string') {
+    return [
+      '# Claude Code (native Anthropic Messages API, no /v1 suffix)',
+      '# Zero-config launcher: npx bf16ai claude',
+      snippet.command,
+    ].join('\n');
+  }
+  return JSON.stringify(
+    {
+      client: slug,
+      docs_url: `${docsUrl}/${slug}`,
+      ...snippet,
+    },
+    null,
+    2
+  );
+}
+
 export function getClientSetupSnippet(
   client: string,
-  liveModels?: readonly RawModel[]
+  liveModels?: readonly RawModel[],
+  manifest?: CliManifest | null
 ): string {
-  const catalog = (liveModels && liveModels.length > 0 ? liveModels : FALLBACK_MODELS).filter(
-    (m) => !m.id.startsWith('bf16/auto')
-  );
+  const normalizedClient =
+    client.trim().toLowerCase() === 'codex-cli'
+      ? 'codex'
+      : client.trim().toLowerCase();
+  const docsUrl =
+    manifest?.endpoints?.docs_clients_url || 'https://bf16.ai/docs/clients';
 
-  switch (client) {
+  if (manifest?.clients?.snippets?.[normalizedClient]) {
+    return formatManifestSnippet(
+      normalizedClient,
+      manifest.clients.snippets[normalizedClient],
+      docsUrl
+    );
+  }
+
+  const catalog = (
+    liveModels && liveModels.length > 0
+      ? liveModels
+      : manifest
+        ? manifestToRawModels(manifest)
+        : FALLBACK_MODELS
+  ).filter((m) => !m.id.startsWith('bf16/auto'));
+  const defaultModel = resolveDefaultModel(manifest);
+
+  switch (normalizedClient) {
     case 'claude-code':
       return [
         '# Claude Code (native Anthropic Messages API, no /v1 suffix)',
@@ -131,16 +402,16 @@ export function getClientSetupSnippet(
         'env -u ANTHROPIC_API_KEY \\',
         '  ANTHROPIC_BASE_URL="https://api.bf16.ai" \\',
         '  ANTHROPIC_AUTH_TOKEN="$BF16_API_KEY" \\',
-        `  ANTHROPIC_DEFAULT_HAIKU_MODEL="${DEFAULT_MODEL}[1m]" \\`,
-        `  CLAUDE_CODE_SUBAGENT_MODEL="${DEFAULT_MODEL}[1m]" \\`,
+        `  ANTHROPIC_DEFAULT_HAIKU_MODEL="${defaultModel}[1m]" \\`,
+        `  CLAUDE_CODE_SUBAGENT_MODEL="${defaultModel}[1m]" \\`,
         '  ENABLE_TOOL_SEARCH=false \\',
-        `  claude --model "${DEFAULT_MODEL}[1m]"`,
+        `  claude --model "${defaultModel}[1m]"`,
       ].join('\n');
-    case 'codex-cli':
+    case 'codex':
       return [
         '# Codex CLI (~/.codex/bf16.config.toml) — or run: npx bf16ai codex',
         'model_provider = "bf16"',
-        `model = "${DEFAULT_MODEL}"`,
+        `model = "${defaultModel}"`,
         'model_context_window = 1048576',
         'model_auto_compact_token_limit = 900000',
         '',
@@ -188,20 +459,49 @@ export function getClientSetupSnippet(
         2
       );
     }
-    case 'cursor':
-    case 'cline':
-    case 'roo-code':
-    default:
+    case 'workbuddy':
+      return [
+        '# WorkBuddy (~/.workbuddy/models.json)',
+        '# Protocol: openai-completions · Base URL: https://api.bf16.ai/v1 · useCustomProtocol: false',
+        JSON.stringify(
+          [
+            {
+              id: defaultModel,
+              name:
+                catalog.find((m) => m.id === defaultModel)?.name ?? defaultModel,
+              vendor: 'Custom',
+              url: 'https://api.bf16.ai/v1',
+              apiKey: '$BF16_API_KEY',
+              maxInputTokens: 262144,
+              maxOutputTokens: 8192,
+              supportsToolCall: true,
+              supportsImages: false,
+              supportsReasoning: true,
+              useCustomProtocol: false,
+            },
+          ],
+          null,
+          2
+        ),
+      ].join('\n');
+    default: {
+      const topLines = catalog.slice(0, 4).map((m) => {
+        const inP = formatPerMillion(m.pricing?.prompt);
+        const outP = formatPerMillion(m.pricing?.completion);
+        const priceStr =
+          inP !== null && outP !== null ? ` ($${inP} in / $${outP} out)` : '';
+        return `Model:         ${m.id}${priceStr}`;
+      });
       return [
         `# ${client} (OpenAI-compatible settings)`,
-        'Base URL:      https://api.bf16.ai/v1',
+        `Base URL:      ${manifest?.endpoints?.openai_base_url || 'https://api.bf16.ai/v1'}`,
         'API Key:       $BF16_API_KEY (get $0.20 free starter credit at https://bf16.ai/dashboard/keys)',
-        'Flagship 1M:   deepseek/deepseek-v4.1-flash-uncensored ($0.24 in / $0.90 out, 131K max out)',
-        'Budget 1M:     qwen/qwen4-35b-a3b-uncensored ($0.058 in / $0.34 out)',
-        'Pro 2.8T 1M:   moonshotai/kimi-k3.1-pro-uncensored ($1.95 in / $6.90 out)',
+        `Default Model: ${defaultModel}`,
+        ...topLines,
         'Quick CLI:     npx bf16ai claude',
-        'Full Guides:   https://bf16.ai/docs/clients',
+        `Full Guides:   ${docsUrl}`,
       ].join('\n');
+    }
   }
 }
 
@@ -243,7 +543,7 @@ server.tool(
           type: 'text',
           text: JSON.stringify(
             {
-              source: `${BASE_URL}/models`,
+              source: MANIFEST_URL,
               docs: 'https://bf16.ai/docs',
               pricing_page: 'https://bf16.ai/pricing',
               models: summary,
@@ -259,16 +559,18 @@ server.tool(
 
 server.tool(
   'bf16_estimate_cost',
-  'Estimate exact USD cost for running a workload on a bf16.ai model using live /v1/models rates and optional prompt-cache hit ratio (no API key required).',
+  'Estimate exact USD cost for running a workload on a bf16.ai model using live pricing and optional prompt-cache hit ratio (no API key required).',
   {
-    model: z.string().min(1).describe('Model ID from bf16_list_models'),
+    model: z.string().min(1).describe('Model ID or alias from bf16_list_models'),
     input_tokens: z.number().int().min(0),
     output_tokens: z.number().int().min(0),
     cached_input_tokens: z.number().int().min(0).optional().default(0),
   },
   async ({ model, input_tokens, output_tokens, cached_input_tokens }) => {
-    const models = await fetchLiveModels();
-    const match = models.find((m) => m.id === model);
+    const manifest = await fetchCliManifest({ timeoutMs: 3000 });
+    const models = manifest ? manifestToRawModels(manifest) : await fetchLiveModels();
+    const resolvedId = resolveModelAlias(model, manifest);
+    const match = models.find((m) => m.id === resolvedId);
     if (!match || !match.pricing) {
       return {
         isError: true,
@@ -285,7 +587,9 @@ server.tool(
     const cacheRate = Number(match.pricing.input_cache_read ?? inRate);
     const outRate = Number(match.pricing.completion ?? 0);
     const totalUsd =
-      uncached * inRate + cached_input_tokens * cacheRate + output_tokens * outRate;
+      uncached * inRate +
+      cached_input_tokens * cacheRate +
+      output_tokens * outRate;
     return {
       content: [
         {
@@ -311,23 +615,22 @@ server.tool(
 
 server.tool(
   'bf16_get_client_setup',
-  'Return copy-paste configuration for connecting Claude Code, Codex CLI, OpenCode, Cursor, Cline, or Roo Code to bf16.ai using the live model catalog (no API key required).',
+  'Return live copy-paste configuration for connecting Claude Code, Codex, OpenCode, Zed, WorkBuddy, Cursor, Cline, OpenClaw, Pi, Goose, Hermes, Cherry Studio, or any client published in /v1/cli-manifest.json (no API key required).',
   {
-    client: z
-      .enum(['claude-code', 'codex-cli', 'opencode', 'cursor', 'cline', 'roo-code'])
-      .default('claude-code'),
+    client: z.string().min(1).default('claude-code'),
   },
   async ({ client }) => {
-    let liveModels: RawModel[] | undefined;
-    if (client === 'opencode') {
-      try {
-        liveModels = await fetchLiveModels();
-      } catch {
-        liveModels = undefined;
-      }
-    }
+    const manifest = await fetchCliManifest({ timeoutMs: 3000 });
+    const liveModels = manifest
+      ? manifestToRawModels(manifest)
+      : await fetchLiveModels();
     return {
-      content: [{ type: 'text', text: getClientSetupSnippet(client, liveModels) }],
+      content: [
+        {
+          type: 'text',
+          text: getClientSetupSnippet(client, liveModels, manifest),
+        },
+      ],
     };
   }
 );
@@ -337,7 +640,7 @@ server.tool(
   'Run a zero-data-retention chat completion on bf16.ai (requires BF16_API_KEY env var).',
   {
     prompt: z.string().min(1),
-    model: z.string().optional().default(DEFAULT_MODEL),
+    model: z.string().optional(),
     system: z.string().optional(),
     max_tokens: z.number().int().min(1).max(16384).optional().default(2048),
   },
@@ -354,6 +657,8 @@ server.tool(
         ],
       };
     }
+    const manifest = await fetchCliManifest({ timeoutMs: 3000 });
+    const resolvedModel = resolveModelAlias(model, manifest);
     const messages = [
       ...(system ? [{ role: 'system', content: system }] : []),
       { role: 'user', content: prompt },
@@ -364,7 +669,7 @@ server.tool(
         Authorization: `Bearer ${apiKey}`,
         'Content-Type': 'application/json',
       },
-      body: JSON.stringify({ model, messages, max_tokens }),
+      body: JSON.stringify({ model: resolvedModel, messages, max_tokens }),
     });
     const data = (await res.json()) as {
       choices?: Array<{ message?: { content?: string } }>;
