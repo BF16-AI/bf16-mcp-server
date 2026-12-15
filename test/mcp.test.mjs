@@ -8,9 +8,27 @@ test('formats per-token USD string to per-1M USD cleanly', () => {
   assert.equal(formatPerMillion(undefined), null);
 });
 
-test('generates Claude Code and Codex CLI setup snippets', () => {
-  assert.match(getClientSetupSnippet('claude-code'), /ANTHROPIC_BASE_URL="https:\/\/api\.bf16\.ai"/);
-  assert.match(getClientSetupSnippet('codex-cli'), /wire_api = "responses"/);
+test('generates up-to-date Claude Code, Codex CLI, OpenCode, and Cursor setup snippets', () => {
+  const claude = getClientSetupSnippet('claude-code');
+  assert.match(claude, /ANTHROPIC_BASE_URL="https:\/\/api\.bf16\.ai"/);
+  assert.match(claude, /ENABLE_TOOL_SEARCH=false/);
+  assert.match(claude, /deepseek\/deepseek-v4\.1-flash-uncensored\[1m\]/);
+
+  const codex = getClientSetupSnippet('codex-cli');
+  assert.match(codex, /wire_api = "responses"/);
+  assert.match(codex, /model = "deepseek\/deepseek-v4\.1-flash-uncensored"/);
+
+  const oc = JSON.parse(getClientSetupSnippet('opencode'));
+  const ocModels = oc.provider.bf16.models;
+  assert.equal(ocModels['deepseek/deepseek-v4.1-flash-uncensored'].limit.output, 131072);
+  assert.equal(ocModels['bf16/deepseek-v4.1-flash-1017-exl3-2.5bpw'].limit.context, 1048576);
+  assert.equal(ocModels['bf16/deepseek-v4.1-flash-1017-exl3-2.5bpw'].limit.output, 65536);
+  assert.ok(ocModels['qwen/qwen4-35b-a3b-uncensored']);
+  assert.ok(ocModels['zai-org/glm-5.3-uncensored']);
+
+  const cursor = getClientSetupSnippet('cursor');
+  assert.match(cursor, /npx bf16ai claude/);
+  assert.doesNotMatch(cursor, /--client claude-code/);
 });
 
 import { spawn } from 'node:child_process';
