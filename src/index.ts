@@ -9,7 +9,7 @@ const BASE_URL = (
   process.env.BF16_BASE_URL || 'https://api.bf16.ai/v1'
 ).replace(/\/$/, '');
 const MANIFEST_URL = `${BASE_URL}/cli-manifest.json`;
-const SERVER_VERSION = '0.2.0';
+const SERVER_VERSION = '0.2.1';
 const DEFAULT_MODEL = 'deepseek/deepseek-v4.1-flash-uncensored';
 const MANIFEST_TTL_MS = 5 * 60 * 1000;
 
@@ -97,7 +97,7 @@ export const FALLBACK_MODELS: readonly RawModel[] = [
   },
   {
     id: 'deepseek/deepseek-v4.1-flash-uncensored-fast',
-    name: 'DeepSeek V4.1 Flash (Uncensored Fast)',
+    name: 'DeepSeek V4.1 Flash 1214 Fast (Uncensored)',
     context_length: 1048576,
     max_output_tokens: 131072,
     supports_vision: true,
@@ -107,20 +107,6 @@ export const FALLBACK_MODELS: readonly RawModel[] = [
       prompt: '0.00000028',
       input_cache_read: '0.000000055',
       completion: '0.00000112',
-    },
-  },
-  {
-    id: 'bf16/deepseek-v4.1-flash-1017-exl3-2.5bpw',
-    name: 'DeepSeek V4.1 Flash 1017 EXL3 2.5bpw (bf16)',
-    context_length: 1048576,
-    max_output_tokens: 65536,
-    supports_vision: true,
-    supports_tools: true,
-    supports_reasoning: true,
-    pricing: {
-      prompt: '0.0000002548',
-      input_cache_read: '0.0000000441',
-      completion: '0.00000098',
     },
   },
   {

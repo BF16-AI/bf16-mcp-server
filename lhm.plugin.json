@@ -112,7 +112,7 @@
           },
           "model": {
             "type": "string",
-            "default": "deepseek/deepseek-v4.1-flash-uncensored-fast"
+            "default": "deepseek/deepseek-v4.1-flash-uncensored"
           },
           "system": {
             "type": "string"
@@ -135,5 +135,5 @@
       }
     }
   ],
-  "version": "0.1.0"
+  "version": "0.2.1"
 }

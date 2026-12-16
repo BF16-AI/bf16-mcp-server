@@ -35,8 +35,9 @@ test('generates up-to-date Claude Code, Codex CLI, OpenCode, WorkBuddy, and Curs
   const oc = JSON.parse(getClientSetupSnippet('opencode'));
   const ocModels = oc.provider.bf16.models;
   assert.equal(ocModels['deepseek/deepseek-v4.1-flash-uncensored'].limit.output, 131072);
-  assert.equal(ocModels['bf16/deepseek-v4.1-flash-1017-exl3-2.5bpw'].limit.context, 1048576);
-  assert.equal(ocModels['bf16/deepseek-v4.1-flash-1017-exl3-2.5bpw'].limit.output, 65536);
+  assert.equal(ocModels['deepseek/deepseek-v4.1-flash-uncensored-fast'].limit.context, 1048576);
+  assert.equal(ocModels['deepseek/deepseek-v4.1-flash-uncensored-fast'].limit.output, 131072);
+  assert.equal(ocModels['bf16/deepseek-v4.1-flash-1017-exl3-2.5bpw'], undefined);
   assert.ok(ocModels['qwen/qwen4-35b-a3b-uncensored']);
   assert.ok(ocModels['zai-org/glm-5.3-uncensored']);
 
@@ -185,7 +186,7 @@ test('starts stdio MCP server when invoked through a symlink (npx behavior)', as
       child.stdin.write(JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'tools/list', params: {} }) + '\n');
     });
     assert.equal(response[0].id, 1);
-    assert.equal(response[0].result?.serverInfo?.version, '0.2.0');
+    assert.equal(response[0].result?.serverInfo?.version, '0.2.1');
     assert.equal(response[1].id, 2);
     assert.ok(Array.isArray(response[1].result?.tools) && response[1].result.tools.length >= 4);
   } finally {
