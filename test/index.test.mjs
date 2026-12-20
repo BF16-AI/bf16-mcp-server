@@ -17,9 +17,27 @@ import {
 } from '../dist/index.js';
 
 test('formats per-token USD string to per-1M USD cleanly', () => {
+  assert.equal(formatPerMillion('0.00000014'), 0.14);
+  assert.equal(formatPerMillion('0.000000045'), 0.045);
+  assert.equal(formatPerMillion('0.00000055'), 0.55);
   assert.equal(formatPerMillion('0.00000028'), 0.28);
   assert.equal(formatPerMillion('0.000000055'), 0.055);
+  assert.equal(formatPerMillion('0.00000112'), 1.12);
   assert.equal(formatPerMillion(undefined), null);
+
+  const std = FALLBACK_MODELS.find(
+    (m) => m.id === 'deepseek/deepseek-v4.1-flash-uncensored'
+  );
+  assert.equal(formatPerMillion(std?.pricing?.prompt), 0.14);
+  assert.equal(formatPerMillion(std?.pricing?.input_cache_read), 0.045);
+  assert.equal(formatPerMillion(std?.pricing?.completion), 0.55);
+
+  const fast = FALLBACK_MODELS.find(
+    (m) => m.id === 'deepseek/deepseek-v4.1-flash-uncensored-fast'
+  );
+  assert.equal(formatPerMillion(fast?.pricing?.prompt), 0.28);
+  assert.equal(formatPerMillion(fast?.pricing?.input_cache_read), 0.055);
+  assert.equal(formatPerMillion(fast?.pricing?.completion), 1.12);
 });
 
 test('generates up-to-date Claude Code, Codex CLI, OpenCode, WorkBuddy, and Cursor setup snippets offline', () => {
@@ -186,7 +204,7 @@ test('starts stdio MCP server when invoked through a symlink (npx behavior)', as
       child.stdin.write(JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'tools/list', params: {} }) + '\n');
     });
     assert.equal(response[0].id, 1);
-    assert.equal(response[0].result?.serverInfo?.version, '0.2.1');
+    assert.equal(response[0].result?.serverInfo?.version, '0.2.2');
     assert.equal(response[1].id, 2);
     assert.ok(Array.isArray(response[1].result?.tools) && response[1].result.tools.length >= 4);
   } finally {

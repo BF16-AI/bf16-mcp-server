@@ -9,7 +9,7 @@ const BASE_URL = (
   process.env.BF16_BASE_URL || 'https://api.bf16.ai/v1'
 ).replace(/\/$/, '');
 const MANIFEST_URL = `${BASE_URL}/cli-manifest.json`;
-const SERVER_VERSION = '0.2.1';
+const SERVER_VERSION = '0.2.2';
 const DEFAULT_MODEL = 'deepseek/deepseek-v4.1-flash-uncensored';
 const MANIFEST_TTL_MS = 5 * 60 * 1000;
 
@@ -90,9 +90,9 @@ export const FALLBACK_MODELS: readonly RawModel[] = [
     supports_tools: true,
     supports_reasoning: true,
     pricing: {
-      prompt: '0.00000024',
+      prompt: '0.00000014',
       input_cache_read: '0.000000045',
-      completion: '0.0000009',
+      completion: '0.00000055',
     },
   },
   {
