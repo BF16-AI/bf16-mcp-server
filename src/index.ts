@@ -379,6 +379,10 @@ export function getClientSetupSnippet(
         : FALLBACK_MODELS
   ).filter((m) => !m.id.startsWith('bf16/auto'));
   const defaultModel = resolveDefaultModel(manifest);
+  const envVarName = 'BF16_API_KEY';
+  const claudeEnvName = 'ANTHROPIC_AUTH_TOKEN';
+  const opencodeEnvPlaceholder = `{env:${envVarName}}`;
+  const shellEnvPlaceholder = `$${envVarName}`;
 
   switch (normalizedClient) {
     case 'claude-code':
@@ -387,7 +391,7 @@ export function getClientSetupSnippet(
         '# Zero-config launcher: npx bf16ai claude',
         'env -u ANTHROPIC_API_KEY \\',
         '  ANTHROPIC_BASE_URL="https://api.bf16.ai" \\',
-        '  ANTHROPIC_AUTH_TOKEN="$BF16_API_KEY" \\',
+        `  ${claudeEnvName}="${shellEnvPlaceholder}" \\`,
         `  ANTHROPIC_DEFAULT_HAIKU_MODEL="${defaultModel}[1m]" \\`,
         `  CLAUDE_CODE_SUBAGENT_MODEL="${defaultModel}[1m]" \\`,
         '  ENABLE_TOOL_SEARCH=false \\',
@@ -435,7 +439,7 @@ export function getClientSetupSnippet(
               name: 'bf16.ai',
               options: {
                 baseURL: 'https://api.bf16.ai/v1',
-                apiKey: '{env:BF16_API_KEY}',
+                apiKey: opencodeEnvPlaceholder,
               },
               models: modelsObj,
             },
@@ -457,7 +461,7 @@ export function getClientSetupSnippet(
                 catalog.find((m) => m.id === defaultModel)?.name ?? defaultModel,
               vendor: 'Custom',
               url: 'https://api.bf16.ai/v1',
-              apiKey: '$BF16_API_KEY',
+              apiKey: shellEnvPlaceholder,
               maxInputTokens: 262144,
               maxOutputTokens: 8192,
               supportsToolCall: true,

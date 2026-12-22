@@ -13,13 +13,13 @@ jobs:
       contents: read
       packages: write
     steps:
-      - uses: actions/checkout@v4
-      - uses: docker/login-action@v3
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      - uses: docker/metadata-action@v5
+      - uses: docker/metadata-action@c299e40c65443455700f0fdfc63efafe5b349051 # v5.10.0
         id: meta
         with:
           images: ghcr.io/bf16-ai/bf16-mcp-server
@@ -42,7 +42,7 @@ jobs:
             io.artifacthub.package.keywords=mcp,model context protocol,llm,ai,bf16.ai,openai-compatible
             io.artifacthub.package.license=MIT
             io.artifacthub.package.maintainers=[{"name":"BF16 Team","email":"hello@bf16.ai"}]
-      - uses: docker/build-push-action@v6
+      - uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
         with:
           context: .
           push: true
@@ -50,7 +50,7 @@ jobs:
           labels: ${{ steps.meta.outputs.labels }}
       # Artifact Hub reads repository metadata (verified publisher, ownership
       # claim) from the special `artifacthub.io` tag of the image repository.
-      - uses: oras-project/setup-oras@v1
+      - uses: oras-project/setup-oras@22ce207df3b08e061f537244349aac6ae1d214f6 # v1.2.4
         if: github.ref == 'refs/heads/main'
       - name: Push Artifact Hub repository metadata
         if: github.ref == 'refs/heads/main'
