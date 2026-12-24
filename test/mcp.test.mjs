@@ -30,6 +30,7 @@ test('generates up-to-date Claude Code, Codex CLI, OpenCode, and Cursor setup sn
   assert.equal(ocModels['bf16/deepseek-v4.1-flash-1017-exl3-2.5bpw'], undefined);
   assert.ok(ocModels['qwen/qwen4-35b-a3b-uncensored']);
   assert.ok(ocModels['zai-org/glm-5.3-uncensored']);
+  assert.ok(ocModels['zai-org/glm-5.4-uncensored']);
 
   const cursor = getClientSetupSnippet('cursor');
   assert.match(cursor, /npx bf16ai claude/);

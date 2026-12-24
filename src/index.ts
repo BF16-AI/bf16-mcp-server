@@ -9,7 +9,7 @@ const BASE_URL = (
   process.env.BF16_BASE_URL || 'https://api.bf16.ai/v1'
 ).replace(/\/$/, '');
 const MANIFEST_URL = `${BASE_URL}/cli-manifest.json`;
-const SERVER_VERSION = '0.2.2';
+const SERVER_VERSION = '0.2.3';
 const DEFAULT_MODEL = 'deepseek/deepseek-v4.1-flash-uncensored';
 const MANIFEST_TTL_MS = 5 * 60 * 1000;
 
@@ -149,6 +149,20 @@ export const FALLBACK_MODELS: readonly RawModel[] = [
       prompt: '0.00000135',
       input_cache_read: '0.00000025',
       completion: '0.0000042',
+    },
+  },
+  {
+    id: 'zai-org/glm-5.4-uncensored',
+    name: 'GLM-5.4 (Uncensored)',
+    context_length: 1048576,
+    max_output_tokens: 131072,
+    supports_vision: true,
+    supports_tools: true,
+    supports_reasoning: true,
+    pricing: {
+      prompt: '0.000002',
+      input_cache_read: '0.00000028',
+      completion: '0.0000044',
     },
   },
   {
