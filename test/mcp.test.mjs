@@ -24,9 +24,9 @@ test('generates up-to-date Claude Code, Codex CLI, OpenCode, and Cursor setup sn
 
   const oc = JSON.parse(getClientSetupSnippet('opencode'));
   const ocModels = oc.provider.bf16.models;
-  assert.equal(ocModels['deepseek/deepseek-v4.1-flash-uncensored'].limit.output, 131072);
+  assert.equal(ocModels['deepseek/deepseek-v4.1-flash-uncensored'].limit.output, 32768);
   assert.equal(ocModels['deepseek/deepseek-v4.1-flash-uncensored-fast'].limit.context, 1048576);
-  assert.equal(ocModels['deepseek/deepseek-v4.1-flash-uncensored-fast'].limit.output, 131072);
+  assert.equal(ocModels['deepseek/deepseek-v4.1-flash-uncensored-fast'].limit.output, 32768);
   assert.equal(ocModels['bf16/deepseek-v4.1-flash-1017-exl3-2.5bpw'], undefined);
   assert.ok(ocModels['qwen/qwen4-35b-a3b-uncensored']);
   assert.ok(ocModels['zai-org/glm-5.3-uncensored']);
