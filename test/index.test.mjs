@@ -212,3 +212,16 @@ test('starts stdio MCP server when invoked through a symlink (npx behavior)', as
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('opencode setup keeps a lower model maximum and leaves ready-made manifest snippets untouched', () => {
+  const small = { id: 'example/small', max_output_tokens: 8192 };
+  const offline = JSON.parse(getClientSetupSnippet('opencode', [small]));
+  assert.equal(offline.provider.bf16.models[small.id].limit.output, 8192);
+
+  const live = getClientSetupSnippet('opencode', [small], {
+    clients: {
+      snippets: { opencode: { config_json: { limit: { output: 65536 } } } },
+    },
+  });
+  assert.match(live, /"output": 65536/);
+});
