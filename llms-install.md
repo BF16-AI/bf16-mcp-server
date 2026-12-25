@@ -33,6 +33,6 @@ This document lets Cline and other MCP-capable coding agents install and verify 
 }
 ```
 
-2. Ask the user if they want to add their optional `BF16_API_KEY` (they can get `$0.20` free starter credit at https://bf16.ai/dashboard/keys or run `npx bf16ai login`). Leave `BF16_API_KEY` empty if they only need live model pricing, cost estimation, and client setup configs.
+2. Ask the user if they want to add their optional `BF16_API_KEY` (they can create one at https://bf16.ai/dashboard/keys or run `npx bf16ai login`; eligible new accounts get `$0.20` in trial credit). Leave `BF16_API_KEY` empty if they only need live model pricing, cost estimation, and client setup configs.
 
 3. Verify the installation by calling the `bf16_list_models` tool — it should return active 1M-context models from `https://api.bf16.ai/v1/models` with zero errors.

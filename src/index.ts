@@ -9,7 +9,11 @@ const BASE_URL = (
   process.env.BF16_BASE_URL || 'https://api.bf16.ai/v1'
 ).replace(/\/$/, '');
 const MANIFEST_URL = `${BASE_URL}/cli-manifest.json`;
-const SERVER_VERSION = '0.2.3';
+const SERVER_VERSION = '0.2.4';
+// Output limit written into client configs. Models accept more (see
+// max_output_tokens), but clients send this value with every request and the
+// full amount is reserved from the balance until the reply ends.
+const CLIENT_OUTPUT_LIMIT = 32768;
 const DEFAULT_MODEL = 'deepseek/deepseek-v4.1-flash-uncensored';
 const MANIFEST_TTL_MS = 5 * 60 * 1000;
 
@@ -440,7 +444,10 @@ export function getClientSetupSnippet(
           },
           limit: {
             context: m.context_length ?? 1048576,
-            output: m.max_output_tokens ?? 131072,
+            output: Math.min(
+              m.max_output_tokens ?? CLIENT_OUTPUT_LIMIT,
+              CLIENT_OUTPUT_LIMIT
+            ),
           },
         };
       }
@@ -499,7 +506,7 @@ export function getClientSetupSnippet(
       return [
         `# ${client} (OpenAI-compatible settings)`,
         `Base URL:      ${manifest?.endpoints?.openai_base_url || 'https://api.bf16.ai/v1'}`,
-        'API Key:       $BF16_API_KEY (get $0.20 free starter credit at https://bf16.ai/dashboard/keys)',
+        'API Key:       $BF16_API_KEY (create one at https://bf16.ai/dashboard/keys; eligible new accounts get $0.20 in trial credit)',
         `Default Model: ${defaultModel}`,
         ...topLines,
         'Quick CLI:     npx bf16ai claude',
@@ -656,7 +663,7 @@ server.tool(
         content: [
           {
             type: 'text',
-            text: 'Set BF16_API_KEY (create a key with $0.20 free credit at https://bf16.ai/dashboard/keys) to run bf16_complete.',
+            text: 'Set BF16_API_KEY (create a key at https://bf16.ai/dashboard/keys) to run bf16_complete. Eligible new accounts get $0.20 in trial credit.',
           },
         ],
       };
