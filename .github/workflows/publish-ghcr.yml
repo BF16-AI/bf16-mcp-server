@@ -50,7 +50,7 @@ jobs:
           labels: ${{ steps.meta.outputs.labels }}
       # Artifact Hub reads repository metadata (verified publisher, ownership
       # claim) from the special `artifacthub.io` tag of the image repository.
-      - uses: oras-project/setup-oras@22ce207df3b08e061f537244349aac6ae1d214f6 # v1.2.4
+      - uses: oras-project/setup-oras@7aaaa39a92a58d993bf61fb110ec1fe52ce4b965 # v2.0.5
         if: github.ref == 'refs/heads/main'
       - name: Push Artifact Hub repository metadata
         if: github.ref == 'refs/heads/main'
