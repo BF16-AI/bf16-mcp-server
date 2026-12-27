@@ -3,12 +3,12 @@ import assert from 'node:assert/strict';
 import { formatPerMillion, getClientSetupSnippet } from '../dist/index.js';
 
 test('formats per-token USD string to per-1M USD cleanly', () => {
-  assert.equal(formatPerMillion('0.00000014'), 0.14);
-  assert.equal(formatPerMillion('0.000000045'), 0.045);
-  assert.equal(formatPerMillion('0.00000055'), 0.55);
-  assert.equal(formatPerMillion('0.00000028'), 0.28);
-  assert.equal(formatPerMillion('0.000000055'), 0.055);
-  assert.equal(formatPerMillion('0.00000112'), 1.12);
+  assert.equal(formatPerMillion('0.0000000765'), 0.0765);
+  assert.equal(formatPerMillion('0.00000003'), 0.030);
+  assert.equal(formatPerMillion('0.000000342'), 0.342);
+  assert.equal(formatPerMillion('0.000000108'), 0.108);
+  assert.equal(formatPerMillion('0.00000005'), 0.050);
+  assert.equal(formatPerMillion('0.000000405'), 0.405);
   assert.equal(formatPerMillion(undefined), null);
 });
 

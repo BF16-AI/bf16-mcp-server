@@ -9,7 +9,7 @@ const BASE_URL = (
   process.env.BF16_BASE_URL || 'https://api.bf16.ai/v1'
 ).replace(/\/$/, '');
 const MANIFEST_URL = `${BASE_URL}/cli-manifest.json`;
-const SERVER_VERSION = '0.2.4';
+const SERVER_VERSION = '0.2.5';
 // Output limit written into client configs. Models accept more (see
 // max_output_tokens), but clients send this value with every request and the
 // full amount is reserved from the balance until the reply ends.
@@ -94,9 +94,9 @@ export const FALLBACK_MODELS: readonly RawModel[] = [
     supports_tools: true,
     supports_reasoning: true,
     pricing: {
-      prompt: '0.00000014',
-      input_cache_read: '0.000000045',
-      completion: '0.00000055',
+      prompt: '0.0000000765',
+      input_cache_read: '0.00000003',
+      completion: '0.000000342',
     },
   },
   {
@@ -108,9 +108,9 @@ export const FALLBACK_MODELS: readonly RawModel[] = [
     supports_tools: true,
     supports_reasoning: true,
     pricing: {
-      prompt: '0.00000028',
-      input_cache_read: '0.000000055',
-      completion: '0.00000112',
+      prompt: '0.000000108',
+      input_cache_read: '0.00000005',
+      completion: '0.000000405',
     },
   },
   {
