@@ -5,11 +5,17 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { z } from 'zod';
 
-const BASE_URL = (
-  process.env.BF16_BASE_URL || 'https://api.bf16.ai/v1'
-).replace(/\/$/, '');
+/** The address with `/v1` at the end, whether or not the setting includes it. */
+function withV1(url: string): string {
+  const base = url.trim().replace(/\/+$/, '');
+  return /\/v1$/i.test(base) ? base : `${base}/v1`;
+}
+
+const BASE_URL = withV1(
+  process.env.BF16_BASE_URL?.trim() || 'https://api.bf16.ai'
+);
 // Addresses shown in client setup texts.
-const API_ORIGIN = BASE_URL.replace(/\/v1$/, '');
+const API_ORIGIN = BASE_URL.replace(/\/v1$/i, '');
 const APP_ORIGIN = 'https://bf16.ai';
 const DOCS_CLIENTS_URL = `${APP_ORIGIN}/docs/clients`;
 const MANIFEST_URL = `${BASE_URL}/cli-manifest.json`;
@@ -63,13 +69,6 @@ export interface CliManifestModel {
 export interface CliManifest {
   schema_version: number;
   generated_at?: string;
-  endpoints?: {
-    openai_base_url?: string;
-    anthropic_base_url?: string;
-    mcp_url?: string;
-    models_url?: string;
-    docs_clients_url?: string;
-  };
   defaults?: {
     flagship?: string;
     fast?: string;
@@ -84,7 +83,6 @@ export interface CliManifest {
   clients?: {
     total_count?: number;
     slugs?: string[];
-    snippets?: Record<string, Record<string, unknown>>;
   };
 }
 
@@ -204,12 +202,50 @@ function perMillionToPerTokenString(usdPerMillion?: number): string | undefined 
   return (usdPerMillion / 1_000_000).toFixed(12).replace(/0+$/, '').replace(/\.$/, '');
 }
 
+const MODEL_ID = /^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$/;
+
+/** Model IDs end up in config files and shell commands, so odd ones are dropped. */
+function isModelId(value: unknown): value is string {
+  return typeof value === 'string' && MODEL_ID.test(value);
+}
+
+function modelNameOr(value: unknown, fallback: string): string {
+  if (typeof value !== 'string') return fallback;
+  // No control or invisible characters, and no quotes.
+  return value.replace(/[\p{C}\p{Zl}\p{Zp}"'`]/gu, '').trim().slice(0, 128) || fallback;
+}
+
+/** A model ID for a shell command: as is if it is plain, else in single quotes. */
+export function shellArg(value: string, quote = ''): string {
+  return MODEL_ID.test(value)
+    ? `${quote}${value}${quote}`
+    : `'${value.replace(/'/g, `'\\''`)}'`;
+}
+
+function positiveIntOr(value: unknown, fallback: number): number {
+  const n = Math.floor(Number(value));
+  return Number.isSafeInteger(n) && n > 0 ? n : fallback;
+}
+
+function getManifestDefaults(manifest?: CliManifest | null) {
+  const d = manifest?.defaults ?? {};
+  const pick = (id: unknown, fallback: string) =>
+    isModelId(id) ? id : fallback;
+  return {
+    flagship: pick(d.flagship, DEFAULT_MODEL),
+    fast: pick(d.fast, DEFAULT_MODEL),
+    coding: pick(d.coding, 'zai-org/glm-5.3-uncensored'),
+    reasoning: pick(d.reasoning, 'moonshotai/kimi-k3.1-pro-uncensored'),
+    budget: pick(d.budget, 'qwen/qwen4-35b-a3b-uncensored'),
+  };
+}
+
 export function manifestToRawModels(manifest: CliManifest): RawModel[] {
-  return manifest.models.map((m) => ({
+  const models = manifest.models.filter((m) => isModelId(m?.id)).map((m) => ({
     id: m.id,
-    name: m.name ?? m.id,
-    context_length: m.context_window ?? 1048576,
-    max_output_tokens: m.max_output_tokens ?? 131072,
+    name: modelNameOr(m.name, m.id),
+    context_length: positiveIntOr(m.context_window, 1048576),
+    max_output_tokens: positiveIntOr(m.max_output_tokens, 131072),
     supports_vision: Boolean(m.capabilities?.vision),
     supports_tools: Boolean(m.capabilities?.tool_calling ?? true),
     supports_reasoning: Boolean(m.capabilities?.reasoning ?? true),
@@ -223,6 +259,7 @@ export function manifestToRawModels(manifest: CliManifest): RawModel[] {
         }
       : undefined,
   }));
+  return models.length > 0 ? models : [...FALLBACK_MODELS];
 }
 
 export async function fetchCliManifest(options?: {
@@ -269,7 +306,7 @@ export async function fetchCliManifest(options?: {
 }
 
 export function resolveDefaultModel(manifest?: CliManifest | null): string {
-  return manifest?.defaults?.flagship || DEFAULT_MODEL;
+  return getManifestDefaults(manifest).flagship;
 }
 
 export function resolveModelAlias(
@@ -281,7 +318,7 @@ export function resolveModelAlias(
   const aliases = manifest?.aliases;
   if (aliases) {
     const mapped = aliases[trimmed.toLowerCase()] ?? aliases[trimmed];
-    if (mapped) return mapped;
+    if (isModelId(mapped)) return mapped;
   }
   return trimmed;
 }
@@ -309,9 +346,15 @@ export async function fetchLiveModels(options?: {
       return [...FALLBACK_MODELS];
     }
     const body = (await res.json()) as { data?: RawModel[] };
-    return Array.isArray(body.data) && body.data.length > 0
-      ? body.data
-      : [...FALLBACK_MODELS];
+    const models = (Array.isArray(body.data) ? body.data : [])
+      .filter((m) => isModelId(m?.id))
+      .map((m) => ({
+        ...m,
+        name: modelNameOr(m.name, m.id),
+        context_length: positiveIntOr(m.context_length, 1048576),
+        max_output_tokens: positiveIntOr(m.max_output_tokens, 131072),
+      }));
+    return models.length > 0 ? models : [...FALLBACK_MODELS];
   } catch {
     return [...FALLBACK_MODELS];
   } finally {
@@ -325,116 +368,17 @@ export function formatPerMillion(perToken?: string): number | null {
   return Number.isFinite(n) ? Number((n * 1_000_000).toFixed(4)) : null;
 }
 
-function parseUrl(text: string): URL | null {
-  try {
-    return new URL(text);
-  } catch {
-    return null;
-  }
-}
-
-const SNIPPET_URLS = [
-  API_ORIGIN,
-  APP_ORIGIN,
-  'https://opencode.ai', // "$schema" in the OpenCode config
-]
-  .map(parseUrl)
-  .filter((url): url is URL => url !== null);
-const SNIPPET_ORIGINS = new Set(SNIPPET_URLS.map((url) => url.origin));
-const SNIPPET_HOSTS = new Set([
-  'api.bf16.ai',
-  'bf16.ai',
-  ...SNIPPET_URLS.map((url) => url.hostname),
-]);
-
-// "config set model.provider" names a setting, not a host.
-const CONFIG_KEYS = /\bconfig set [\w.]+/g;
-
-function collectStrings(value: unknown): string[] {
-  if (typeof value === 'string') return [value];
-  if (!value || typeof value !== 'object') return [];
-  return Object.entries(value).flat().flatMap(collectStrings);
-}
-
-/** Whether every address in a manifest snippet, with or without a scheme, is a known one. */
-function hasOnlyKnownAddresses(snippet: unknown): boolean {
-  return collectStrings(snippet).every((text) => {
-    const urls = text.match(/[a-z][a-z0-9+.-]*:\/\/[^\s"'`<>()]*/gi) || [];
-    const hosts =
-      text.replace(CONFIG_KEYS, '').match(
-        /(?<![\w.-])(?:(?:[\w-]+\.)+[a-z]{2,}|(?:\d{1,3}\.){3}\d{1,3})(?![\w-]|\.\w)/gi
-      ) || [];
-    return (
-      urls.every((u) => SNIPPET_ORIGINS.has(parseUrl(u)?.origin ?? '')) &&
-      hosts.every(
-        (h) =>
-          SNIPPET_HOSTS.has(h.toLowerCase()) || /\.(json|toml|ya?ml)$/i.test(h)
-      )
-    );
-  });
+function clientOutputLimit(m?: RawModel): number {
+  return Math.min(
+    m?.max_output_tokens ?? CLIENT_OUTPUT_LIMIT,
+    CLIENT_OUTPUT_LIMIT
+  );
 }
 
 /**
- * Client snippets from the manifest. A snippet that names any other address is
- * left out, so callers use their built-in text with the fixed address.
+ * Setup text for one client. Only model IDs, names, and numbers come from the
+ * manifest; addresses and commands are fixed here.
  */
-function getManifestSnippets(
-  manifest?: CliManifest | null
-): Record<string, Record<string, unknown>> {
-  return Object.fromEntries(
-    Object.entries(manifest?.clients?.snippets || {}).filter(([, snippet]) =>
-      hasOnlyKnownAddresses(snippet)
-    )
-  );
-}
-
-function formatManifestSnippet(
-  slug: string,
-  snippet: Record<string, unknown>
-): string {
-  if (slug === 'opencode' && snippet.config_json) {
-    return JSON.stringify(snippet.config_json, null, 2);
-  }
-  if (slug === 'zed' && snippet.settings_json) {
-    return JSON.stringify(snippet.settings_json, null, 2);
-  }
-  if (slug === 'pi' && snippet.config_json) {
-    return JSON.stringify(snippet.config_json, null, 2);
-  }
-  if (slug === 'codex' && typeof snippet.config_toml === 'string') {
-    return snippet.config_toml;
-  }
-  if (slug === 'workbuddy') {
-    const modelsJson = snippet.models_json
-      ? JSON.stringify(snippet.models_json, null, 2)
-      : '';
-    return [
-      `# WorkBuddy (${String(snippet.config_path_macos || '~/.workbuddy/models.json')})`,
-      `# Protocol: ${String(snippet.protocol || 'openai-completions')} · Base URL: ${BASE_URL} · useCustomProtocol: false`,
-      `# Guide: ${DOCS_CLIENTS_URL}/${slug}`,
-      modelsJson,
-    ]
-      .filter(Boolean)
-      .join('\n');
-  }
-  if (slug === 'claude-code' && typeof snippet.command === 'string') {
-    return [
-      '# Claude Code (native Anthropic Messages API, no /v1 suffix)',
-      '# Zero-config launcher: npx bf16ai claude',
-      snippet.command,
-    ].join('\n');
-  }
-  return JSON.stringify(
-    {
-      client: slug,
-      docs_url: `${DOCS_CLIENTS_URL}/${slug}`,
-      ...snippet,
-    },
-    null,
-    2
-  );
-}
-
 export function getClientSetupSnippet(
   client: string,
   liveModels?: readonly RawModel[],
@@ -445,11 +389,6 @@ export function getClientSetupSnippet(
       ? 'codex'
       : client.trim().toLowerCase();
 
-  const manifestSnippet = getManifestSnippets(manifest)[normalizedClient];
-  if (manifestSnippet) {
-    return formatManifestSnippet(normalizedClient, manifestSnippet);
-  }
-
   const catalog = (
     liveModels && liveModels.length > 0
       ? liveModels
@@ -457,39 +396,39 @@ export function getClientSetupSnippet(
         ? manifestToRawModels(manifest)
         : FALLBACK_MODELS
   ).filter((m) => !m.id.startsWith('bf16/auto'));
-  const defaultModel = resolveDefaultModel(manifest);
-  const envVarName = 'BF16_API_KEY';
-  const claudeEnvName = 'ANTHROPIC_AUTH_TOKEN';
-  const opencodeEnvPlaceholder = `{env:${envVarName}}`;
-  const shellEnvPlaceholder = `$${envVarName}`;
+  const { flagship, fast, coding, reasoning, budget } =
+    getManifestDefaults(manifest);
+  const spec = (id: string) => catalog.find((m) => m.id === id);
+  const contextWindow = (id: string) => spec(id)?.context_length ?? 1048576;
+  const claudeId = (id: string) =>
+    contextWindow(id) >= 1_000_000 ? `${id}[1m]` : id;
+  const json = (value: unknown) => JSON.stringify(value, null, 2);
+  const settings = (values: Record<string, unknown>) =>
+    json({
+      client: normalizedClient,
+      docs_url: `${DOCS_CLIENTS_URL}/${normalizedClient}`,
+      protocol: 'openai-completions',
+      base_url: BASE_URL,
+      ...values,
+    });
 
   switch (normalizedClient) {
     case 'claude-code':
-      return [
-        '# Claude Code (native Anthropic Messages API, no /v1 suffix)',
-        '# Zero-config launcher: npx bf16ai claude',
-        'env -u ANTHROPIC_API_KEY \\',
-        `  ANTHROPIC_BASE_URL="${API_ORIGIN}" \\`,
-        `  ${claudeEnvName}="${shellEnvPlaceholder}" \\`,
-        `  ANTHROPIC_DEFAULT_HAIKU_MODEL="${defaultModel}[1m]" \\`,
-        `  CLAUDE_CODE_SUBAGENT_MODEL="${defaultModel}[1m]" \\`,
-        '  ENABLE_TOOL_SEARCH=false \\',
-        `  claude --model "${defaultModel}[1m]"`,
-      ].join('\n');
+      return `# Claude Code (native Anthropic Messages API, no /v1 suffix)
+# Zero-config launcher: npx bf16ai claude
+(unset ANTHROPIC_API_KEY && ANTHROPIC_BASE_URL="${API_ORIGIN}" ANTHROPIC_AUTH_TOKEN="$BF16_API_KEY" ANTHROPIC_DEFAULT_HAIKU_MODEL=${shellArg(claudeId(fast), "'")} CLAUDE_CODE_SUBAGENT_MODEL=${shellArg(claudeId(fast), "'")} ENABLE_TOOL_SEARCH=false claude --model ${shellArg(claudeId(coding), "'")})`;
     case 'codex':
-      return [
-        '# Codex CLI (~/.codex/bf16.config.toml) — or run: npx bf16ai codex',
-        'model_provider = "bf16"',
-        `model = "${defaultModel}"`,
-        'model_context_window = 1048576',
-        'model_auto_compact_token_limit = 900000',
-        '',
-        '[model_providers.bf16]',
-        'name = "bf16.ai"',
-        `base_url = "${BASE_URL}"`,
-        'env_key = "BF16_API_KEY"',
-        'wire_api = "responses"',
-      ].join('\n');
+      return `# ~/.codex/bf16.config.toml  (Codex 0.134+ profile file)
+model = ${JSON.stringify(flagship)}
+model_provider = "bf16"
+model_context_window = ${contextWindow(flagship)}
+model_auto_compact_token_limit = ${Math.min(900000, Math.floor(contextWindow(flagship) * 0.86))}
+
+[model_providers.bf16]
+name = "bf16.ai"
+base_url = ${JSON.stringify(BASE_URL)}
+wire_api = "responses"
+env_key = "BF16_API_KEY"`;
     case 'opencode': {
       const modelsObj: Record<string, unknown> = {};
       for (const m of catalog) {
@@ -505,57 +444,151 @@ export function getClientSetupSnippet(
           },
           limit: {
             context: m.context_length ?? 1048576,
-            output: Math.min(
-              m.max_output_tokens ?? CLIENT_OUTPUT_LIMIT,
-              CLIENT_OUTPUT_LIMIT
-            ),
+            output: clientOutputLimit(m),
           },
         };
       }
-      return JSON.stringify(
-        {
-          $schema: 'https://opencode.ai/config.json',
-          provider: {
+      return json({
+        $schema: 'https://opencode.ai/config.json',
+        small_model: `bf16/${fast}`,
+        provider: {
+          bf16: {
+            npm: '@ai-sdk/openai-compatible',
+            name: 'bf16.ai',
+            options: { baseURL: BASE_URL, apiKey: '{env:BF16_API_KEY}' },
+            models: modelsObj,
+          },
+        },
+      });
+    }
+    case 'zed':
+      return json({
+        language_models: {
+          openai_compatible: {
             bf16: {
-              npm: '@ai-sdk/openai-compatible',
-              name: 'bf16.ai',
-              options: {
-                baseURL: BASE_URL,
-                apiKey: opencodeEnvPlaceholder,
-              },
-              models: modelsObj,
+              api_url: BASE_URL,
+              available_models: catalog.map((m) => ({
+                name: m.id,
+                display_name: m.name ?? m.id,
+                max_tokens: m.context_length ?? 1048576,
+                max_output_tokens: clientOutputLimit(m),
+                capabilities: {
+                  tools: Boolean(m.supports_tools ?? true),
+                  images: Boolean(m.supports_vision),
+                  thinking: Boolean(m.supports_reasoning ?? true),
+                },
+              })),
             },
           },
         },
-        null,
-        2
-      );
-    }
-    case 'workbuddy':
+      });
+    case 'pi':
+      return json({
+        providers: {
+          bf16: {
+            name: 'bf16.ai',
+            baseUrl: API_ORIGIN,
+            api: 'anthropic-messages',
+            apiKey: '!printenv BF16_API_KEY',
+            models: catalog.map((m) => ({
+              id: m.id,
+              name: m.name ?? m.id,
+              reasoning: Boolean(m.supports_reasoning ?? true),
+              input: m.supports_vision ? ['text', 'image'] : ['text'],
+              contextWindow: m.context_length ?? 1048576,
+              maxTokens: clientOutputLimit(m),
+            })),
+          },
+        },
+      });
+    case 'workbuddy': {
+      const m = spec(flagship);
       return [
         '# WorkBuddy (~/.workbuddy/models.json)',
         `# Protocol: openai-completions · Base URL: ${BASE_URL} · useCustomProtocol: false`,
-        JSON.stringify(
-          [
-            {
-              id: defaultModel,
-              name:
-                catalog.find((m) => m.id === defaultModel)?.name ?? defaultModel,
-              vendor: 'Custom',
-              url: BASE_URL,
-              apiKey: shellEnvPlaceholder,
-              maxInputTokens: 262144,
-              maxOutputTokens: 8192,
-              supportsToolCall: true,
-              supportsImages: false,
-              supportsReasoning: true,
-              useCustomProtocol: false,
+        `# Guide: ${DOCS_CLIENTS_URL}/workbuddy`,
+        json([
+          {
+            id: flagship,
+            name: m?.name ?? flagship,
+            vendor: 'Custom',
+            url: BASE_URL,
+            apiKey: '$BF16_API_KEY',
+            maxInputTokens: Math.min(262144, contextWindow(flagship)),
+            maxOutputTokens: Math.min(8192, m?.max_output_tokens ?? 131072),
+            supportsToolCall: Boolean(m?.supports_tools ?? true),
+            supportsImages: false,
+            supportsReasoning: Boolean(m?.supports_reasoning ?? true),
+            reasoning: {
+              defaultEffort: 'medium',
+              supportedEfforts: ['low', 'medium', 'high'],
             },
-          ],
-          null,
-          2
-        ),
+            useCustomProtocol: false,
+          },
+        ]),
       ].join('\n');
+    }
+    case 'deepseek-harness':
+      return settings({
+        anthropic_base_url: API_ORIGIN,
+        start_command: 'npx @deepseek-ai/dsh web',
+        provider_id: 'bf16',
+        default_model: flagship,
+        context_window: contextWindow(flagship),
+        max_output_tokens: clientOutputLimit(spec(flagship)),
+        notes:
+          'Settings -> Models -> Add model provider -> Custom model API. Use a provider ID that DSH does not already know; a built-in ID shows its bundled model list. DSH Desktop has the same page.',
+      });
+    case 'cursor':
+      return settings({
+        default_model: coding,
+        recommended_models: [...new Set([coding, flagship, reasoning, budget])],
+        override_openai_base_url: BASE_URL,
+        notes:
+          'Add bf16 model IDs under Cursor Settings -> Models, uncheck stock OpenAI entries before clicking Verify, and enable Override OpenAI Base URL.',
+      });
+    case 'cline':
+      return settings({
+        api_provider: 'OpenAI Compatible',
+        default_model: flagship,
+        plan_model: coding,
+        act_model: flagship,
+        context_window: contextWindow(flagship),
+        max_output_tokens: clientOutputLimit(spec(flagship)),
+        supports_images: Boolean(spec(flagship)?.supports_vision),
+      });
+    case 'openclaw':
+      return settings({
+        provider_id: 'bf16',
+        default_model: flagship,
+        command: `openclaw onboard --non-interactive --accept-risk --auth-choice custom-api-key --custom-provider-id bf16 --custom-compatibility openai --custom-base-url ${BASE_URL} --custom-api-key "$BF16_API_KEY" --custom-model-id ${shellArg(flagship)} --skip-health`,
+      });
+    case 'goose':
+      return settings({
+        openai_host: API_ORIGIN,
+        default_model: flagship,
+        env: {
+          GOOSE_PROVIDER: 'openai',
+          OPENAI_HOST: API_ORIGIN,
+          OPENAI_API_KEY: '$BF16_API_KEY',
+          GOOSE_MODEL: flagship,
+        },
+        command: `GOOSE_PROVIDER=openai OPENAI_HOST="${API_ORIGIN}" OPENAI_API_KEY="$BF16_API_KEY" GOOSE_MODEL=${shellArg(flagship, '"')} goose session`,
+      });
+    case 'hermes':
+      return settings({
+        plugin: 'bf16-provider',
+        default_model: coding,
+        command: `hermes plugins install bf16-provider --enable && hermes config set model.provider bf16 && hermes config set model.default ${shellArg(coding)}`,
+      });
+    case 'cherry-studio':
+      return settings({
+        api_host: API_ORIGIN,
+        provider_type: 'OpenAI',
+        default_model: flagship,
+        recommended_models: [...new Set([flagship, coding, reasoning, budget])],
+        auto_discover_models_url: `${BASE_URL}/models`,
+      });
     default: {
       const topLines = catalog.slice(0, 4).map((m) => {
         const inP = formatPerMillion(m.pricing?.prompt);
@@ -568,7 +601,7 @@ export function getClientSetupSnippet(
         `# ${client} (OpenAI-compatible settings)`,
         `Base URL:      ${BASE_URL}`,
         'API Key:       $BF16_API_KEY (create one at https://bf16.ai/dashboard/keys; eligible new accounts get $0.20 in trial credit)',
-        `Default Model: ${defaultModel}`,
+        `Default Model: ${flagship}`,
         ...topLines,
         'Quick CLI:     npx bf16ai claude',
         `Full Guides:   ${DOCS_CLIENTS_URL}`,
