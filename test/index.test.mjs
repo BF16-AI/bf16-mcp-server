@@ -326,12 +326,17 @@ test('model IDs and numbers with unexpected content fall back to the built-in de
   }
   for (const bad of [`1\nbase_url = "${OTHER_HOST}"`, -1, 0, null, {}]) {
     const [m] = manifestToRawModels(
-      manifestWith({ model: { context_window: bad, max_output_tokens: bad, name: '\n"' } })
+      manifestWith({ model: { context_window: bad, max_output_tokens: bad } })
     );
     assert.equal(m.context_length, 1048576);
     assert.equal(m.max_output_tokens, 131072);
-    assert.equal(m.name, FUTURE);
   }
+  const nameOf = (name) => manifestToRawModels(manifestWith({ model: { name } }))[0].name;
+  for (const name of ['https://other.example', 'see https://other.example', '{env:HOME}', '$(id)', 'V9 "x"', 'V9\nx', 'V9\u202e', ' V9', '-V9', '', 'x'.repeat(129), 42]) {
+    assert.equal(nameOf(name), FUTURE, String(name));
+  }
+  assert.equal(nameOf('Fast & cheap (V9)'), 'Fast & cheap (V9)');
+  for (const { name } of FALLBACK_MODELS) assert.equal(nameOf(name), name);
 });
 
 test('model IDs in shell commands are quoted unless they are plain', () => {
@@ -344,6 +349,12 @@ test('model IDs in shell commands are quoted unless they are plain', () => {
     });
     assert.equal(res.stdout, value);
   }
+});
+
+test('T3 Code gets the Anthropic address', () => {
+  const text = getClientSetupSnippet('t3-code', undefined, manifestWith());
+  assert.match(text, /^# t3-code \(Anthropic-compatible settings\)$/m);
+  assert.match(text, /^Base URL: +https:\/\/api\.bf16\.ai$/m);
 });
 
 test('the /models reply is checked the same way', async () => {

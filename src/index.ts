@@ -24,6 +24,8 @@ const SERVER_VERSION = '0.2.6';
 // max_output_tokens), but clients send this value with every request and the
 // full amount is reserved from the balance until the reply ends.
 const CLIENT_OUTPUT_LIMIT = 32768;
+// Clients without a template that use the Anthropic address, not the OpenAI one.
+const ANTHROPIC_CLIENTS = ['t3-code'];
 const DEFAULT_MODEL = 'deepseek/deepseek-v4.1-flash-uncensored';
 const MANIFEST_TTL_MS = 5 * 60 * 1000;
 
@@ -203,6 +205,7 @@ function perMillionToPerTokenString(usdPerMillion?: number): string | undefined 
 }
 
 const MODEL_ID = /^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$/;
+const MODEL_NAME = /^[A-Za-z0-9][A-Za-z0-9 ._()+/&-]{0,127}$/;
 
 /** Model IDs end up in config files and shell commands, so odd ones are dropped. */
 function isModelId(value: unknown): value is string {
@@ -210,9 +213,7 @@ function isModelId(value: unknown): value is string {
 }
 
 function modelNameOr(value: unknown, fallback: string): string {
-  if (typeof value !== 'string') return fallback;
-  // No control or invisible characters, and no quotes.
-  return value.replace(/[\p{C}\p{Zl}\p{Zp}"'`]/gu, '').trim().slice(0, 128) || fallback;
+  return typeof value === 'string' && MODEL_NAME.test(value) ? value : fallback;
 }
 
 /** A model ID for a shell command: as is if it is plain, else in single quotes. */
@@ -590,6 +591,7 @@ env_key = "BF16_API_KEY"`;
         auto_discover_models_url: `${BASE_URL}/models`,
       });
     default: {
+      const isAnthropic = ANTHROPIC_CLIENTS.includes(normalizedClient);
       const topLines = catalog.slice(0, 4).map((m) => {
         const inP = formatPerMillion(m.pricing?.prompt);
         const outP = formatPerMillion(m.pricing?.completion);
@@ -598,8 +600,8 @@ env_key = "BF16_API_KEY"`;
         return `Model:         ${m.id}${priceStr}`;
       });
       return [
-        `# ${client} (OpenAI-compatible settings)`,
-        `Base URL:      ${BASE_URL}`,
+        `# ${client} (${isAnthropic ? 'Anthropic' : 'OpenAI'}-compatible settings)`,
+        `Base URL:      ${isAnthropic ? API_ORIGIN : BASE_URL}`,
         'API Key:       $BF16_API_KEY (create one at https://bf16.ai/dashboard/keys; eligible new accounts get $0.20 in trial credit)',
         `Default Model: ${flagship}`,
         ...topLines,
