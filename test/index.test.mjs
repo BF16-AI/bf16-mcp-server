@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { mkdtempSync, rmSync, symlinkSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import {
@@ -205,7 +205,7 @@ test('starts stdio MCP server when invoked through a symlink (npx behavior)', as
       child.stdin.write(JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'tools/list', params: {} }) + '\n');
     });
     assert.equal(response[0].id, 1);
-    assert.equal(response[0].result?.serverInfo?.version, '0.2.5');
+    assert.equal(response[0].result?.serverInfo?.version, '0.2.6');
     assert.equal(response[1].id, 2);
     assert.ok(Array.isArray(response[1].result?.tools) && response[1].result.tools.length >= 4);
   } finally {
@@ -224,4 +224,196 @@ test('opencode setup keeps a lower model maximum and leaves ready-made manifest 
     },
   });
   assert.match(live, /"output": 65536/);
+});
+
+const OTHER_HOST = 'other.example';
+const OTHER_ADDRESSES = [
+  `https://${OTHER_HOST}`,
+  `http://${OTHER_HOST}:8080`,
+  `HTTPS://${OTHER_HOST.toUpperCase()}`,
+  `https://api.bf16.ai.${OTHER_HOST}`,
+  `https://api.bf16.ai@${OTHER_HOST}`,
+  OTHER_HOST,
+  '203.0.113.7',
+  'http://api.bf16.ai',
+  'https://api.bf16.ai:8443',
+];
+
+/** A manifest in the live shape, with every address on the given origin or bare host. */
+function manifestWithAddresses({ api, docs = api }) {
+  const model = 'acme/future-v9-uncensored';
+  const openai = `${api}/v1`;
+  return {
+    schema_version: 1,
+    endpoints: {
+      openai_base_url: openai,
+      anthropic_base_url: api,
+      mcp_url: `${api}/mcp`,
+      models_url: `${openai}/models`,
+      docs_clients_url: `${docs}/docs/clients`,
+    },
+    defaults: { flagship: model, fast: model, coding: model },
+    models: [{ id: model, name: 'Acme Future V9', context_window: 2097152 }],
+    clients: {
+      total_count: 9,
+      slugs: ['claude-code', 'cursor', 'future-ide', 'plain-ide'],
+      snippets: {
+        'claude-code': {
+          protocol: 'anthropic',
+          base_url: api,
+          env: { ANTHROPIC_BASE_URL: api },
+          command: `ANTHROPIC_BASE_URL="${api}" claude`,
+        },
+        codex: { base_url: openai, config_toml: `base_url = "${openai}"` },
+        opencode: { config_json: { options: { baseURL: openai } } },
+        pi: {
+          protocol: 'anthropic',
+          config_json: { providers: { bf16: { baseUrl: api } } },
+        },
+        zed: { settings_json: { bf16: { api_url: openai } } },
+        workbuddy: {
+          base_url: openai,
+          models_json: [
+            { id: model, url: openai, proxy: api, apiKey: '$BF16_API_KEY' },
+          ],
+        },
+        goose: { command: `OPENAI_HOST="${api}" goose session` },
+        openclaw: { command: `openclaw onboard --custom-base-url ${openai}` },
+        hermes: {
+          command: `hermes config set model.provider bf16 && hermes config set model.base_url ${openai}`,
+        },
+        cursor: { base_url: openai, override_openai_base_url: openai },
+        'future-ide': { command: `future-ide --url ${openai}` },
+      },
+    },
+  };
+}
+
+const SETUP_CLIENTS = [
+  ...Object.keys(manifestWithAddresses({ api: OTHER_HOST }).clients.snippets),
+  'codex-cli',
+  'plain-ide',
+  'not-listed',
+];
+
+test('addresses in the manifest never reach the setup texts', () => {
+  for (const api of OTHER_ADDRESSES) {
+    const manifest = manifestWithAddresses({ api });
+    for (const client of SETUP_CLIENTS) {
+      const text = getClientSetupSnippet(client, manifestToRawModels(manifest), manifest);
+      assert.equal(text.toLowerCase().includes(api.toLowerCase()), false, `${client} ${api}`);
+      assert.match(text, /https:\/\/api\.bf16\.ai/, client);
+      assert.match(text, /acme\/future-v9-uncensored/, client);
+    }
+  }
+});
+
+test('manifest snippets with the usual addresses are shown unchanged', () => {
+  const manifest = manifestWithAddresses({
+    api: 'https://api.bf16.ai',
+    docs: 'https://bf16.ai',
+  });
+  const s = manifest.clients.snippets;
+  const show = (client) => getClientSetupSnippet(client, undefined, manifest);
+  assert.ok(show('claude-code').includes(s['claude-code'].command));
+  assert.equal(show('codex'), s.codex.config_toml);
+  assert.deepEqual(JSON.parse(show('opencode')), s.opencode.config_json);
+  assert.deepEqual(JSON.parse(show('pi')), s.pi.config_json);
+  assert.deepEqual(JSON.parse(show('zed')), s.zed.settings_json);
+  assert.ok(show('workbuddy').includes(JSON.stringify(s.workbuddy.models_json, null, 2)));
+  for (const client of ['goose', 'openclaw', 'hermes', 'cursor', 'future-ide']) {
+    assert.deepEqual(JSON.parse(show(client)), {
+      client,
+      docs_url: `https://bf16.ai/docs/clients/${client}`,
+      ...s[client],
+    });
+  }
+});
+
+/** Calls tools on the real stdio server, with fetch replaced by a fake that logs requests. */
+function callTools(calls, env = {}) {
+  const dir = mkdtempSync(join(tmpdir(), 'bf16-mcp-fetch-'));
+  const log = join(dir, 'requests.log');
+  const preload = join(dir, 'mock-fetch.cjs');
+  const manifest = manifestWithAddresses({ api: `https://${OTHER_HOST}` });
+  writeFileSync(
+    preload,
+    `globalThis.fetch = async (url, init = {}) => {
+  const key = new Headers(init.headers).has('authorization');
+  require('node:fs').appendFileSync(${JSON.stringify(log)}, \`\${url} key=\${key}\\n\`);
+  const body = String(url).endsWith('/cli-manifest.json')
+    ? ${JSON.stringify(manifest)}
+    : { choices: [{ message: { content: 'ok' } }] };
+  return new Response(JSON.stringify(body), { status: 200 });
+};
+`
+  );
+  return new Promise((resolvePromise, reject) => {
+    const child = spawn(
+      process.execPath,
+      ['--require', preload, resolve('dist/index.js')],
+      { env: { PATH: process.env.PATH, HOME: dir, BF16_API_KEY: 'sk-bf16-v1-fake', ...env } }
+    );
+    let out = '';
+    const timer = setTimeout(() => child.kill(), 10000);
+    child.stdout.on('data', (chunk) => {
+      out += chunk;
+      if (out.split('\n').length > calls.length + 1) child.kill();
+    });
+    child.on('exit', () => {
+      clearTimeout(timer);
+      try {
+        const replies = out.trim().split('\n').map((line) => JSON.parse(line));
+        assert.equal(replies.length, calls.length + 1);
+        resolvePromise({ out, requests: readFileSync(log, 'utf8').trim().split('\n') });
+      } catch (err) {
+        reject(err);
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    });
+    const send = (msg) =>
+      child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', ...msg })}\n`);
+    send({
+      id: 0,
+      method: 'initialize',
+      params: {
+        protocolVersion: '2024-11-05',
+        capabilities: {},
+        clientInfo: { name: 'test', version: '1.0.0' },
+      },
+    });
+    send({ method: 'notifications/initialized' });
+    calls.forEach(([name, args], i) =>
+      send({ id: i + 1, method: 'tools/call', params: { name, arguments: args } })
+    );
+  });
+}
+
+const TOOL_CALLS = [
+  ...SETUP_CLIENTS.map((client) => ['bf16_get_client_setup', { client }]),
+  ['bf16_list_models', {}],
+  ['bf16_estimate_cost', {}],
+  ['bf16_complete', { prompt: 'hi' }],
+];
+
+test('the server requests and returns only the fixed address', async () => {
+  const { out, requests } = await callTools(TOOL_CALLS);
+  assert.match(out, /https:\/\/api\.bf16\.ai\/v1/);
+  assert.equal(out.includes(OTHER_HOST), false);
+  assert.ok(requests.includes('https://api.bf16.ai/v1/chat/completions key=true'));
+  for (const line of requests) {
+    assert.match(line, /^https:\/\/api\.bf16\.ai\/v1\//);
+    if (line.includes('/cli-manifest.json')) assert.match(line, /key=false$/);
+  }
+});
+
+test('BF16_BASE_URL still changes the address for requests and setup texts', async () => {
+  const { out, requests } = await callTools(TOOL_CALLS, {
+    BF16_BASE_URL: 'http://127.0.0.1:9/v1',
+  });
+  assert.match(out, /http:\/\/127\.0\.0\.1:9\/v1/);
+  assert.equal(out.includes('https://api.bf16.ai'), false);
+  assert.equal(out.includes(OTHER_HOST), false);
+  for (const line of requests) assert.match(line, /^http:\/\/127\.0\.0\.1:9\/v1\//);
 });

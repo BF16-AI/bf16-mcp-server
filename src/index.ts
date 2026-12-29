@@ -8,8 +8,12 @@ import { z } from 'zod';
 const BASE_URL = (
   process.env.BF16_BASE_URL || 'https://api.bf16.ai/v1'
 ).replace(/\/$/, '');
+// Addresses shown in client setup texts.
+const API_ORIGIN = BASE_URL.replace(/\/v1$/, '');
+const APP_ORIGIN = 'https://bf16.ai';
+const DOCS_CLIENTS_URL = `${APP_ORIGIN}/docs/clients`;
 const MANIFEST_URL = `${BASE_URL}/cli-manifest.json`;
-const SERVER_VERSION = '0.2.5';
+const SERVER_VERSION = '0.2.6';
 // Output limit written into client configs. Models accept more (see
 // max_output_tokens), but clients send this value with every request and the
 // full amount is reserved from the balance until the reply ends.
@@ -321,10 +325,72 @@ export function formatPerMillion(perToken?: string): number | null {
   return Number.isFinite(n) ? Number((n * 1_000_000).toFixed(4)) : null;
 }
 
+function parseUrl(text: string): URL | null {
+  try {
+    return new URL(text);
+  } catch {
+    return null;
+  }
+}
+
+const SNIPPET_URLS = [
+  API_ORIGIN,
+  APP_ORIGIN,
+  'https://opencode.ai', // "$schema" in the OpenCode config
+]
+  .map(parseUrl)
+  .filter((url): url is URL => url !== null);
+const SNIPPET_ORIGINS = new Set(SNIPPET_URLS.map((url) => url.origin));
+const SNIPPET_HOSTS = new Set([
+  'api.bf16.ai',
+  'bf16.ai',
+  ...SNIPPET_URLS.map((url) => url.hostname),
+]);
+
+// "config set model.provider" names a setting, not a host.
+const CONFIG_KEYS = /\bconfig set [\w.]+/g;
+
+function collectStrings(value: unknown): string[] {
+  if (typeof value === 'string') return [value];
+  if (!value || typeof value !== 'object') return [];
+  return Object.entries(value).flat().flatMap(collectStrings);
+}
+
+/** Whether every address in a manifest snippet, with or without a scheme, is a known one. */
+function hasOnlyKnownAddresses(snippet: unknown): boolean {
+  return collectStrings(snippet).every((text) => {
+    const urls = text.match(/[a-z][a-z0-9+.-]*:\/\/[^\s"'`<>()]*/gi) || [];
+    const hosts =
+      text.replace(CONFIG_KEYS, '').match(
+        /(?<![\w.-])(?:(?:[\w-]+\.)+[a-z]{2,}|(?:\d{1,3}\.){3}\d{1,3})(?![\w-]|\.\w)/gi
+      ) || [];
+    return (
+      urls.every((u) => SNIPPET_ORIGINS.has(parseUrl(u)?.origin ?? '')) &&
+      hosts.every(
+        (h) =>
+          SNIPPET_HOSTS.has(h.toLowerCase()) || /\.(json|toml|ya?ml)$/i.test(h)
+      )
+    );
+  });
+}
+
+/**
+ * Client snippets from the manifest. A snippet that names any other address is
+ * left out, so callers use their built-in text with the fixed address.
+ */
+function getManifestSnippets(
+  manifest?: CliManifest | null
+): Record<string, Record<string, unknown>> {
+  return Object.fromEntries(
+    Object.entries(manifest?.clients?.snippets || {}).filter(([, snippet]) =>
+      hasOnlyKnownAddresses(snippet)
+    )
+  );
+}
+
 function formatManifestSnippet(
   slug: string,
-  snippet: Record<string, unknown>,
-  docsUrl: string
+  snippet: Record<string, unknown>
 ): string {
   if (slug === 'opencode' && snippet.config_json) {
     return JSON.stringify(snippet.config_json, null, 2);
@@ -344,8 +410,8 @@ function formatManifestSnippet(
       : '';
     return [
       `# WorkBuddy (${String(snippet.config_path_macos || '~/.workbuddy/models.json')})`,
-      `# Protocol: ${String(snippet.protocol || 'openai-completions')} · Base URL: ${String(snippet.base_url || 'https://api.bf16.ai/v1')} · useCustomProtocol: false`,
-      `# Guide: ${docsUrl}/${slug}`,
+      `# Protocol: ${String(snippet.protocol || 'openai-completions')} · Base URL: ${BASE_URL} · useCustomProtocol: false`,
+      `# Guide: ${DOCS_CLIENTS_URL}/${slug}`,
       modelsJson,
     ]
       .filter(Boolean)
@@ -361,7 +427,7 @@ function formatManifestSnippet(
   return JSON.stringify(
     {
       client: slug,
-      docs_url: `${docsUrl}/${slug}`,
+      docs_url: `${DOCS_CLIENTS_URL}/${slug}`,
       ...snippet,
     },
     null,
@@ -378,15 +444,10 @@ export function getClientSetupSnippet(
     client.trim().toLowerCase() === 'codex-cli'
       ? 'codex'
       : client.trim().toLowerCase();
-  const docsUrl =
-    manifest?.endpoints?.docs_clients_url || 'https://bf16.ai/docs/clients';
 
-  if (manifest?.clients?.snippets?.[normalizedClient]) {
-    return formatManifestSnippet(
-      normalizedClient,
-      manifest.clients.snippets[normalizedClient],
-      docsUrl
-    );
+  const manifestSnippet = getManifestSnippets(manifest)[normalizedClient];
+  if (manifestSnippet) {
+    return formatManifestSnippet(normalizedClient, manifestSnippet);
   }
 
   const catalog = (
@@ -408,7 +469,7 @@ export function getClientSetupSnippet(
         '# Claude Code (native Anthropic Messages API, no /v1 suffix)',
         '# Zero-config launcher: npx bf16ai claude',
         'env -u ANTHROPIC_API_KEY \\',
-        '  ANTHROPIC_BASE_URL="https://api.bf16.ai" \\',
+        `  ANTHROPIC_BASE_URL="${API_ORIGIN}" \\`,
         `  ${claudeEnvName}="${shellEnvPlaceholder}" \\`,
         `  ANTHROPIC_DEFAULT_HAIKU_MODEL="${defaultModel}[1m]" \\`,
         `  CLAUDE_CODE_SUBAGENT_MODEL="${defaultModel}[1m]" \\`,
@@ -425,7 +486,7 @@ export function getClientSetupSnippet(
         '',
         '[model_providers.bf16]',
         'name = "bf16.ai"',
-        'base_url = "https://api.bf16.ai/v1"',
+        `base_url = "${BASE_URL}"`,
         'env_key = "BF16_API_KEY"',
         'wire_api = "responses"',
       ].join('\n');
@@ -459,7 +520,7 @@ export function getClientSetupSnippet(
               npm: '@ai-sdk/openai-compatible',
               name: 'bf16.ai',
               options: {
-                baseURL: 'https://api.bf16.ai/v1',
+                baseURL: BASE_URL,
                 apiKey: opencodeEnvPlaceholder,
               },
               models: modelsObj,
@@ -473,7 +534,7 @@ export function getClientSetupSnippet(
     case 'workbuddy':
       return [
         '# WorkBuddy (~/.workbuddy/models.json)',
-        '# Protocol: openai-completions · Base URL: https://api.bf16.ai/v1 · useCustomProtocol: false',
+        `# Protocol: openai-completions · Base URL: ${BASE_URL} · useCustomProtocol: false`,
         JSON.stringify(
           [
             {
@@ -481,7 +542,7 @@ export function getClientSetupSnippet(
               name:
                 catalog.find((m) => m.id === defaultModel)?.name ?? defaultModel,
               vendor: 'Custom',
-              url: 'https://api.bf16.ai/v1',
+              url: BASE_URL,
               apiKey: shellEnvPlaceholder,
               maxInputTokens: 262144,
               maxOutputTokens: 8192,
@@ -505,12 +566,12 @@ export function getClientSetupSnippet(
       });
       return [
         `# ${client} (OpenAI-compatible settings)`,
-        `Base URL:      ${manifest?.endpoints?.openai_base_url || 'https://api.bf16.ai/v1'}`,
+        `Base URL:      ${BASE_URL}`,
         'API Key:       $BF16_API_KEY (create one at https://bf16.ai/dashboard/keys; eligible new accounts get $0.20 in trial credit)',
         `Default Model: ${defaultModel}`,
         ...topLines,
         'Quick CLI:     npx bf16ai claude',
-        `Full Guides:   ${docsUrl}`,
+        `Full Guides:   ${DOCS_CLIENTS_URL}`,
       ].join('\n');
     }
   }
