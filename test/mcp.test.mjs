@@ -32,9 +32,9 @@ test('generates up-to-date Claude Code, Codex CLI, OpenCode, and Cursor setup sn
   assert.ok(ocModels['zai-org/glm-5.3-uncensored']);
   assert.ok(ocModels['zai-org/glm-5.4-uncensored']);
 
-  const cursor = getClientSetupSnippet('cursor');
-  assert.match(cursor, /npx bf16ai claude/);
-  assert.doesNotMatch(cursor, /--client claude-code/);
+  const other = getClientSetupSnippet('not-listed');
+  assert.match(other, /npx bf16ai claude/);
+  assert.doesNotMatch(other, /--client claude-code/);
 });
 
 import { spawn } from 'node:child_process';
